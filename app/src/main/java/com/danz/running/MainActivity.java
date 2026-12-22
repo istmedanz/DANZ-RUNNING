@@ -264,7 +264,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private TextView card(String title,String value,String unit) {
+    private LinearLayout card(String title,String value,String unit) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(1);
         box.setPadding(15,17,10,17);
@@ -289,7 +289,7 @@ public class MainActivity extends Activity {
         if (title.equals("DURATION")) durationText=b;
         if (title.equals("SPEED")) speedText=b;
 
-        return b;
+        return box;
     }
 
     private TextView text(String value,int size,int color) {
