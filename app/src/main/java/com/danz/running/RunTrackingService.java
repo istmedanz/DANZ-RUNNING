@@ -5,6 +5,9 @@ import android.content.*;
 import android.content.pm.ServiceInfo;
 import android.location.*;
 import android.os.*;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import org.json.*;
 
 public class RunTrackingService extends Service {
 
@@ -13,9 +16,10 @@ public class RunTrackingService extends Service {
     public static final String RESUME = "RESUME";
     public static final String STOP = "STOP";
 
+    private static final String CHANNEL = "danz_running_gps";
+
     private LocationManager locationManager;
     private Location lastLocation;
-
     private Handler handler = new Handler(Looper.getMainLooper());
 
     private double distance = 0;
@@ -25,24 +29,36 @@ public class RunTrackingService extends Service {
     private boolean tracking = false;
     private boolean paused = false;
 
-    private static final String CHANNEL = "danz_running_gps";
+    private JSONArray route = new JSONArray();
 
     private final LocationListener listener = location -> {
         if (!tracking || paused) return;
 
-        if (location.hasAccuracy() && location.getAccuracy() > 35) {
+        if (location.hasAccuracy() && location.getAccuracy()>25)
+            return;
+
+        if (lastLocation==null) {
+            lastLocation = location;
+            addPoint(location);
+            saveState();
             return;
         }
 
-        if (lastLocation != null) {
-            float meters = lastLocation.distanceTo(location);
+        float meters = lastLocation.distanceTo(location);
+        long delta = location.getTime()-lastLocation.getTime();
 
-            if (meters >= 1.5f && meters <= 100f) {
-                distance += meters / 1000.0;
-            }
-        }
+        if (delta<=0) return;
 
+        double seconds = delta/1000.0;
+        double speed = meters/seconds;
+
+        if (meters<2.0f) return;
+        if (meters>60.0f || speed>12.0) return;
+
+        distance += meters/1000.0;
         lastLocation = location;
+
+        addPoint(location);
         saveState();
     };
 
@@ -51,7 +67,7 @@ public class RunTrackingService extends Service {
         public void run() {
             if (tracking) {
                 saveState();
-                handler.postDelayed(this, 1000);
+                handler.postDelayed(this,1000);
             }
         }
     };
@@ -60,28 +76,22 @@ public class RunTrackingService extends Service {
     public void onCreate() {
         super.onCreate();
 
-        locationManager =
-            (LocationManager) getSystemService(LOCATION_SERVICE);
+        locationManager = (LocationManager)
+            getSystemService(LOCATION_SERVICE);
 
         createNotificationChannel();
     }
 
     @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-
-        if (intent == null) return START_NOT_STICKY;
+    public int onStartCommand(Intent intent,int flags,int startId) {
+        if (intent==null) return START_NOT_STICKY;
 
         String action = intent.getAction();
 
-        if (START.equals(action)) {
-            startTracking();
-        } else if (PAUSE.equals(action)) {
-            pauseTracking();
-        } else if (RESUME.equals(action)) {
-            resumeTracking();
-        } else if (STOP.equals(action)) {
-            stopTracking();
-        }
+        if (START.equals(action)) startTracking();
+        if (PAUSE.equals(action)) pauseTracking();
+        if (RESUME.equals(action)) resumeTracking();
+        if (STOP.equals(action)) stopTracking();
 
         return START_STICKY;
     }
@@ -89,38 +99,38 @@ public class RunTrackingService extends Service {
     private void startTracking() {
         if (tracking) return;
 
-        startForeground(1, buildNotification());
-
         distance = 0;
         accumulated = 0;
-        segmentStart = SystemClock.elapsedRealtime();
+        route = new JSONArray();
 
+        segmentStart = SystemClock.elapsedRealtime();
         tracking = true;
         paused = false;
+        lastLocation = null;
+
+        if (Build.VERSION.SDK_INT>=29) {
+            startForeground(1,buildNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+        } else {
+            startForeground(1,buildNotification());
+        }
 
         requestGPS();
         saveState();
-
+        handler.removeCallbacks(clock);
         handler.post(clock);
     }
 
     private void requestGPS() {
         try {
-            if (checkSelfPermission(
-                android.Manifest.permission.ACCESS_FINE_LOCATION
-            ) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                return;
-            }
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                !=PackageManager.PERMISSION_GRANTED) return;
 
             locationManager.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
-                1000,
-                0,
-                listener,
-                Looper.getMainLooper()
-            );
+                1000,0,listener,Looper.getMainLooper());
 
-        } catch (SecurityException e) {
+        } catch(SecurityException e) {
             stopTracking();
         }
     }
@@ -128,12 +138,11 @@ public class RunTrackingService extends Service {
     private void pauseTracking() {
         if (!tracking || paused) return;
 
-        accumulated += SystemClock.elapsedRealtime() - segmentStart;
+        accumulated += SystemClock.elapsedRealtime()-segmentStart;
         paused = true;
 
         locationManager.removeUpdates(listener);
         lastLocation = null;
-
         saveState();
     }
 
@@ -143,6 +152,7 @@ public class RunTrackingService extends Service {
         paused = false;
         segmentStart = SystemClock.elapsedRealtime();
 
+        lastLocation = null;
         requestGPS();
         saveState();
     }
@@ -150,9 +160,8 @@ public class RunTrackingService extends Service {
     private void stopTracking() {
         if (!tracking) return;
 
-        if (!paused) {
-            accumulated += SystemClock.elapsedRealtime() - segmentStart;
-        }
+        if (!paused)
+            accumulated += SystemClock.elapsedRealtime()-segmentStart;
 
         tracking = false;
         paused = false;
@@ -160,47 +169,75 @@ public class RunTrackingService extends Service {
         locationManager.removeUpdates(listener);
         handler.removeCallbacks(clock);
 
-        android.content.SharedPreferences.Editor editor =
-            getSharedPreferences("danz_running", MODE_PRIVATE).edit();
+        SharedPreferences prefs =
+            getSharedPreferences("danz_running",MODE_PRIVATE);
 
-        editor.putBoolean("tracking", false);
-        editor.putBoolean("paused", false);
-        editor.putBoolean("finished", true);
-        editor.putLong("elapsed", accumulated);
-        editor.putFloat("distance", (float) distance);
-        editor.apply();
+        try {
+            JSONArray history =
+                new JSONArray(prefs.getString("history","[]"));
+
+            JSONObject item = new JSONObject();
+            item.put("distance",distance);
+            item.put("elapsed",accumulated);
+            item.put("date",new java.text.SimpleDateFormat(
+                "dd MMM yyyy, HH:mm",
+                java.util.Locale.getDefault()
+            ).format(new java.util.Date()));
+            item.put("route",route);
+
+            history.put(item);
+
+            prefs.edit()
+                .putString("history",history.toString())
+                .putBoolean("tracking",false)
+                .putBoolean("paused",false)
+                .putBoolean("finished",true)
+                .putLong("elapsed",accumulated)
+                .putFloat("distance",(float)distance)
+                .putString("route",route.toString())
+                .apply();
+
+        } catch(Exception e) {
+            saveState();
+        }
 
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }
 
+    private void addPoint(Location location) {
+        try {
+            JSONObject p = new JSONObject();
+            p.put("lat",location.getLatitude());
+            p.put("lon",location.getLongitude());
+            route.put(p);
+        } catch(Exception ignored) {}
+    }
+
     private long getElapsed() {
-        if (!tracking) return accumulated;
+        if (!tracking || paused) return accumulated;
 
-        if (paused) return accumulated;
-
-        return accumulated +
-            SystemClock.elapsedRealtime() - segmentStart;
+        return accumulated+
+            SystemClock.elapsedRealtime()-segmentStart;
     }
 
     private void saveState() {
-        android.content.SharedPreferences.Editor editor =
-            getSharedPreferences("danz_running", MODE_PRIVATE).edit();
-
-        editor.putBoolean("tracking", tracking);
-        editor.putBoolean("paused", paused);
-        editor.putLong("elapsed", getElapsed());
-        editor.putFloat("distance", (float) distance);
-        editor.apply();
+        getSharedPreferences("danz_running",MODE_PRIVATE)
+            .edit()
+            .putBoolean("tracking",tracking)
+            .putBoolean("paused",paused)
+            .putBoolean("finished",false)
+            .putLong("elapsed",getElapsed())
+            .putFloat("distance",(float)distance)
+            .putString("route",route.toString())
+            .apply();
     }
 
     private void createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
+        if (Build.VERSION.SDK_INT>=26) {
             NotificationChannel channel = new NotificationChannel(
-                CHANNEL,
-                "DANZ RUNNING GPS",
-                NotificationManager.IMPORTANCE_LOW
-            );
+                CHANNEL,"DANZ RUNNING GPS",
+                NotificationManager.IMPORTANCE_LOW);
 
             NotificationManager manager =
                 getSystemService(NotificationManager.class);
@@ -210,16 +247,14 @@ public class RunTrackingService extends Service {
     }
 
     private Notification buildNotification() {
-        Notification.Builder builder;
+        Notification.Builder b;
 
-        if (Build.VERSION.SDK_INT >= 26) {
-            builder = new Notification.Builder(this, CHANNEL);
-        } else {
-            builder = new Notification.Builder(this);
-        }
+        if (Build.VERSION.SDK_INT>=26)
+            b = new Notification.Builder(this,CHANNEL);
+        else
+            b = new Notification.Builder(this);
 
-        return builder
-            .setContentTitle("DANZ RUNNING")
+        return b.setContentTitle("DANZ RUNNING")
             .setContentText("GPS running tracker aktif")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setOngoing(true)
@@ -230,15 +265,14 @@ public class RunTrackingService extends Service {
     public void onDestroy() {
         handler.removeCallbacks(clock);
 
-        if (locationManager != null) {
+        if (locationManager!=null)
             locationManager.removeUpdates(listener);
-        }
 
         super.onDestroy();
     }
 
     @Override
-    public android.os.IBinder onBind(Intent intent) {
+    public IBinder onBind(Intent intent) {
         return null;
     }
 }
