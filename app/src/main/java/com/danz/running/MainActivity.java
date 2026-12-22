@@ -5,6 +5,8 @@ import android.os.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.view.*;
 import android.widget.*;
 
@@ -16,123 +18,269 @@ public class MainActivity extends Activity {
     int white = Color.WHITE;
     int gray = Color.rgb(150,160,170);
 
-    TextView distanceText, paceText, durationText;
-    TextView speedText, timerText, statusText;
-
-    Button runButton, finishButton;
+    LinearLayout root, content, nav;
+    TextView distance, duration, pace, speed, status;
+    Button startButton, finishButton;
 
     Handler handler = new Handler();
-
     android.content.SharedPreferences prefs;
 
+    int currentPage = 0;
     static final int REQUEST_LOCATION = 100;
 
     Runnable refresh = new Runnable() {
-        @Override
         public void run() {
             updateStats();
-            handler.postDelayed(this, 1000);
+            handler.postDelayed(this, 500);
         }
     };
 
     @Override
-    public void onCreate(Bundle state) {
-        super.onCreate(state);
+    public void onCreate(Bundle b) {
+        super.onCreate(b);
 
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
 
         prefs = getSharedPreferences("danz_running", MODE_PRIVATE);
 
-        createUI();
+        buildLayout();
+        showPage(0);
 
         handler.post(refresh);
     }
 
-    private void createUI() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(bg);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setPadding(22,25,22,25);
+    private void buildLayout() {
+        root = new LinearLayout(this);
         root.setOrientation(1);
+        root.setBackgroundColor(bg);
 
-        scroll.addView(root);
+        content = new LinearLayout(this);
+        content.setOrientation(1);
+        content.setPadding(20,22,20,20);
 
-        TextView logo = text("DANZ RUNNING",28,neon);
-        logo.setTypeface(null,1);
-        root.addView(logo);
+        root.addView(content,
+            new LinearLayout.LayoutParams(-1,0,1));
 
-        root.addView(text("YOUR RUN. YOUR LIMIT.",12,gray));
+        nav = new LinearLayout(this);
+        nav.setBackgroundColor(panel);
+        nav.setPadding(5,10,5,10);
 
-        space(root,25);
+        root.addView(nav,
+            new LinearLayout.LayoutParams(-1,-2));
 
-        root.addView(text("LIVE GPS ACTIVITY",15,gray));
+        addNav("HOME",0);
+        addNav("MAP",1);
+        addNav("ACTIVITY",2);
+        addNav("PROFILE",3);
 
-        LinearLayout row1 = new LinearLayout(this);
-        row1.addView(card("DISTANCE","0.00","KM"));
-        row1.addView(card("PACE","--:--","/KM"));
-        root.addView(row1);
+        setContentView(root);
+    }
+
+    private void addNav(String name,int page) {
+        TextView item = new TextView(this);
+        item.setText(name);
+        item.setTextSize(10);
+        item.setGravity(Gravity.CENTER);
+        item.setPadding(5,12,5,12);
+        item.setTextColor(page == 0 ? neon : gray);
+
+        nav.addView(item,
+            new LinearLayout.LayoutParams(0,-2,1));
+
+        item.setOnClickListener(v -> showPage(page));
+    }
+
+    private void showPage(int page) {
+        currentPage = page;
+        content.removeAllViews();
+
+        nav.removeAllViews();
+        addNav("HOME",0);
+        addNav("MAP",1);
+        addNav("ACTIVITY",2);
+        addNav("PROFILE",3);
+
+        if (page == 0) homePage();
+        if (page == 1) mapPage();
+        if (page == 2) activityPage();
+        if (page == 3) profilePage();
+
+        for (int i=0; i<nav.getChildCount(); i++) {
+            TextView t = (TextView) nav.getChildAt(i);
+            t.setTextColor(i == page ? neon : gray);
+        }
+    }
+
+    private void homePage() {
+        title("DANZ RUNNING", "YOUR RUN. YOUR LIMIT.");
+
+        space(24);
+        title("GOOD MORNING,", "ATHLETE");
+
+        space(18);
+        heading("YOUR PERFORMANCE");
+
+        LinearLayout row = new LinearLayout(this);
+        row.addView(statCard("TOTAL DISTANCE","0.00","KM"));
+        row.addView(statCard("ACTIVITIES","0","RUNS"));
+        content.addView(row);
+
+        space(12);
 
         LinearLayout row2 = new LinearLayout(this);
-        row2.addView(card("DURATION","00:00","TIME"));
-        row2.addView(card("SPEED","0.0","KM/H"));
-        root.addView(row2);
+        row2.addView(statCard("AVG PACE","--:--","/KM"));
+        row2.addView(statCard("TOTAL TIME","00:00","TIME"));
+        content.addView(row2);
 
-        space(root,25);
+        space(22);
+        heading("WEEKLY GOAL");
 
-        root.addView(text("YOUR RUN SESSION",23,white));
+        TextView goal = label("0.00 / 20.00 KM",25,neon);
+        content.addView(goal);
 
-        statusText = text("GPS READY",13,gray);
-        root.addView(statusText);
+        ProgressBar progress = new ProgressBar(
+            this,null,android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(2000);
+        progress.setProgress(0);
+        progress.setProgressTintList(
+            android.content.res.ColorStateList.valueOf(neon));
+        content.addView(progress);
 
-        space(root,15);
+        space(22);
+        heading("RUN SESSION");
 
-        timerText = text("00:00:00",43,neon);
-        timerText.setGravity(Gravity.CENTER);
-        timerText.setTypeface(null,1);
-        root.addView(timerText);
+        status = label("GPS READY",13,gray);
+        content.addView(status);
 
-        space(root,20);
-
-        runButton = new Button(this);
-        runButton.setText("START RUNNING");
-        runButton.setTextColor(Color.BLACK);
-        runButton.setTextSize(16);
-        runButton.setBackgroundTintList(
-            android.content.res.ColorStateList.valueOf(neon)
-        );
-
-        root.addView(runButton);
+        startButton = new Button(this);
+        startButton.setText("START RUNNING");
+        startButton.setTextColor(Color.BLACK);
+        startButton.setBackgroundTintList(
+            android.content.res.ColorStateList.valueOf(neon));
+        content.addView(startButton);
 
         finishButton = new Button(this);
         finishButton.setText("FINISH RUN");
-        finishButton.setTextColor(white);
-        finishButton.setBackgroundTintList(
-            android.content.res.ColorStateList.valueOf(
-                Color.rgb(190,55,55)
-            )
-        );
+        content.addView(finishButton);
 
-        root.addView(finishButton);
-
-        runButton.setOnClickListener(v -> runAction());
-
+        startButton.setOnClickListener(v -> runAction());
         finishButton.setOnClickListener(v -> finishRun());
 
-        space(root,25);
+        updateStats();
+    }
 
-        root.addView(text("GPS TRACKING",18,neon));
-        root.addView(text(
-            "Live distance is calculated from GPS location updates.",
-            13,gray
-        ));
+    private void mapPage() {
+        title("LIVE GPS MAP","TRACK YOUR ROUTE");
 
-        space(root,20);
+        space(20);
 
-        root.addView(text("POWERED BY DANZ",12,gray));
+        org.osmdroid.views.MapView map =
+            new org.osmdroid.views.MapView(this);
 
-        setContentView(scroll);
+        map.setTileSource(
+            org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK);
+
+        map.setMultiTouchControls(true);
+        map.getController().setZoom(15.0);
+
+        content.addView(map,
+            new LinearLayout.LayoutParams(-1,0,1));
+
+        space(10);
+        heading("GPS TRACKING");
+        content.addView(label(
+            "Lokasi dan rute akan ditampilkan ketika GPS tersedia.",
+            13,gray));
+    }
+
+    private void activityPage() {
+        title("YOUR ACTIVITIES","RUNNING HISTORY");
+
+        space(25);
+
+        heading("RECENT RUNS");
+
+        content.addView(label(
+            "Belum ada aktivitas tersimpan.",
+            15,gray));
+
+        content.addView(label(
+            "Aktivitas lari berikutnya akan muncul di sini.",
+            12,gray));
+    }
+
+    private void profilePage() {
+        title("ATHLETE PROFILE","DANZ RUNNING MEMBER");
+
+        space(30);
+
+        TextView avatar = label("D",55,neon);
+        avatar.setGravity(Gravity.CENTER);
+        content.addView(avatar);
+
+        TextView name = label("DANZ ATHLETE",23,white);
+        name.setGravity(Gravity.CENTER);
+        content.addView(name);
+
+        space(25);
+        heading("RUNNING STATISTICS");
+
+        LinearLayout row = new LinearLayout(this);
+        row.addView(statCard("TOTAL KM","0.00","KM"));
+        row.addView(statCard("TOTAL RUNS","0","RUNS"));
+        content.addView(row);
+    }
+
+    private LinearLayout statCard(
+        String title,String value,String unit) {
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(1);
+        box.setPadding(14,17,10,17);
+        box.setBackgroundColor(panel);
+
+        TextView a = label(title,11,gray);
+        TextView b = label(value,25,neon);
+        TextView c = label(unit,10,gray);
+
+        box.addView(a);
+        box.addView(b);
+        box.addView(c);
+
+        LinearLayout.LayoutParams lp =
+            new LinearLayout.LayoutParams(0,-2,1);
+
+        lp.setMargins(4,4,4,4);
+        box.setLayoutParams(lp);
+
+        return box;
+    }
+
+    private void title(String a,String b) {
+        TextView t = label(a,26,neon);
+        t.setTypeface(null,Typeface.BOLD);
+        content.addView(t);
+        content.addView(label(b,11,gray));
+    }
+
+    private void heading(String value) {
+        content.addView(label(value,14,white));
+        space(8);
+    }
+
+    private TextView label(String value,int size,int color) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        return t;
+    }
+
+    private void space(int h) {
+        View v = new View(this);
+        content.addView(v,
+            new LinearLayout.LayoutParams(1,h));
     }
 
     private void runAction() {
@@ -144,165 +292,76 @@ public class MainActivity extends Activity {
                 android.Manifest.permission.ACCESS_FINE_LOCATION
             ) != PackageManager.PERMISSION_GRANTED) {
 
-                requestPermissions(
-                    new String[]{
-                        android.Manifest.permission.ACCESS_FINE_LOCATION,
-                        android.Manifest.permission.ACCESS_COARSE_LOCATION,
-                        android.Manifest.permission.POST_NOTIFICATIONS
-                    },
-                    REQUEST_LOCATION
-                );
+                requestPermissions(new String[]{
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                },REQUEST_LOCATION);
+
                 return;
             }
 
             startServiceAction(RunTrackingService.START);
-            runButton.setText("PAUSE RUNNING");
 
         } else if (!paused) {
             startServiceAction(RunTrackingService.PAUSE);
-            runButton.setText("RESUME RUNNING");
-
         } else {
             startServiceAction(RunTrackingService.RESUME);
-            runButton.setText("PAUSE RUNNING");
         }
     }
 
     private void startServiceAction(String action) {
-        Intent intent = new Intent(this, RunTrackingService.class);
-        intent.setAction(action);
+        Intent i = new Intent(this,RunTrackingService.class);
+        i.setAction(action);
 
-        if (Build.VERSION.SDK_INT >= 26) {
-            startForegroundService(intent);
-        } else {
-            startService(intent);
-        }
+        if (Build.VERSION.SDK_INT >= 26)
+            startForegroundService(i);
+        else
+            startService(i);
     }
 
     private void finishRun() {
         if (prefs.getBoolean("tracking",false)) {
             startServiceAction(RunTrackingService.STOP);
-            statusText.setText("RUN FINISHED");
-            runButton.setText("START RUNNING");
+        }
+    }
+
+    private void updateStats() {
+        if (currentPage != 0) return;
+        if (status == null || startButton == null) return;
+
+        boolean tracking = prefs.getBoolean("tracking",false);
+        boolean paused = prefs.getBoolean("paused",false);
+
+        if (tracking) {
+            status.setText(paused ? "RUN PAUSED" : "GPS TRACKING ACTIVE");
+            startButton.setText(paused ?
+                "RESUME RUNNING" : "PAUSE RUNNING");
+            finishButton.setVisibility(View.VISIBLE);
+        } else {
+            status.setText(
+                prefs.getBoolean("finished",false) ?
+                "RUN FINISHED" : "GPS READY");
+
+            startButton.setText("START RUNNING");
+            finishButton.setVisibility(View.GONE);
         }
     }
 
     @Override
     public void onRequestPermissionsResult(
-        int requestCode,
-        String[] permissions,
-        int[] results
-    ) {
+        int requestCode,String[] permissions,int[] results) {
+
         super.onRequestPermissionsResult(
-            requestCode,permissions,results
-        );
+            requestCode,permissions,results);
 
-        if (requestCode == REQUEST_LOCATION) {
-            boolean fine = checkSelfPermission(
+        if (requestCode == REQUEST_LOCATION &&
+            checkSelfPermission(
                 android.Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED;
+            ) == PackageManager.PERMISSION_GRANTED) {
 
-            if (fine) {
-                startServiceAction(RunTrackingService.START);
-                runButton.setText("PAUSE RUNNING");
-            } else {
-                statusText.setText("PRECISE GPS PERMISSION REQUIRED");
-            }
+            startServiceAction(RunTrackingService.START);
         }
-    }
-
-    private void updateStats() {
-        float distance = prefs.getFloat("distance",0);
-        long elapsed = prefs.getLong("elapsed",0);
-
-        boolean tracking = prefs.getBoolean("tracking",false);
-        boolean paused = prefs.getBoolean("paused",false);
-
-        long seconds = elapsed / 1000;
-
-        String time = String.format(
-            "%02d:%02d:%02d",
-            seconds/3600,
-            (seconds%3600)/60,
-            seconds%60
-        );
-
-        timerText.setText(time);
-
-        if (distanceText != null) {
-            distanceText.setText(String.format("%.2f",distance));
-            durationText.setText(String.format(
-                "%02d:%02d",
-                seconds/60,seconds%60
-            ));
-
-            double speed = elapsed > 0
-                ? distance * 3600000.0 / elapsed : 0;
-
-            speedText.setText(String.format("%.1f",speed));
-
-            if (distance > 0.01) {
-                double paceSeconds = (elapsed / 1000.0) / distance;
-
-                int mins = (int)(paceSeconds/60);
-                int secs = (int)(paceSeconds%60);
-
-                paceText.setText(String.format("%d:%02d",mins,secs));
-            } else {
-                paceText.setText("--:--");
-            }
-        }
-
-        if (tracking) {
-            statusText.setText(paused ? "RUN PAUSED" : "GPS TRACKING ACTIVE");
-            runButton.setText(paused ? "RESUME RUNNING" : "PAUSE RUNNING");
-        } else if (prefs.getBoolean("finished",false)) {
-            statusText.setText("RUN FINISHED");
-        } else {
-            statusText.setText("GPS READY");
-            runButton.setText("START RUNNING");
-        }
-    }
-
-    private LinearLayout card(String title,String value,String unit) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(1);
-        box.setPadding(15,17,10,17);
-        box.setBackgroundColor(panel);
-
-        TextView a = text(title,12,gray);
-        TextView b = text(value,27,neon);
-        TextView c = text(unit,11,gray);
-
-        box.addView(a);
-        box.addView(b);
-        box.addView(c);
-
-        LinearLayout.LayoutParams lp =
-            new LinearLayout.LayoutParams(0,-2,1);
-
-        lp.setMargins(0,5,7,5);
-        box.setLayoutParams(lp);
-
-        if (title.equals("DISTANCE")) distanceText=b;
-        if (title.equals("PACE")) paceText=b;
-        if (title.equals("DURATION")) durationText=b;
-        if (title.equals("SPEED")) speedText=b;
-
-        return box;
-    }
-
-    private TextView text(String value,int size,int color) {
-        TextView t = new TextView(this);
-        t.setText(value);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        return t;
-    }
-
-    private void space(LinearLayout root,int height) {
-        View v = new View(this);
-        root.addView(v,new LinearLayout.LayoutParams(1,height));
     }
 
     @Override
